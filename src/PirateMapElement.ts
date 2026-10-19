@@ -1,6 +1,9 @@
 import { layoutArchipelago } from "./engine/layout/archipelagoLayout";
+import { layoutMobileArchipelago } from "./engine/layout/mobileLayout";
 import { generateSeamlessMasterRoute } from "./engine/rendering/seamlessPath";
 import { renderArchipelagoIsland } from "./engine/rendering/islandRenderer";
+import { renderMobilePanels } from "./engine/rendering/mobilePanelsRenderer";
+import { mobilePanelStyles } from "./engine/rendering/mobilePanelStyles";
 import mapStyles from "./styles/style.css?inline";
 
 import { renderRhumbLines } from "./engine/rendering/pirateArtRenderer";
@@ -12,16 +15,25 @@ import {
     renderShip,
 } from "./engine/rendering/terrainRenderer";
 import { getCurrentWeekDay, getActiveEventId } from "./engine/util/timeUtils";
-import type { DayData, Point, MapOrientation } from "./types";
+import type { DayData, MapEvent, Point, MapOrientation } from "./types";
 import {
     renderEventModal,
     renderIslandModal,
 } from "./engine/rendering/modalRenderer";
 
+const MOBILE_BREAKPOINT = 800;
+
+/** "panels" = mobile: one snap panel per island (scrolls horizontally) */
+type RenderMode = MapOrientation | "panels";
+
 export class PirateMapElement extends HTMLElement {
     private shadow: ShadowRoot;
     private cachedData: DayData[] = [];
     private resizeObserver: ResizeObserver | null = null;
+
+    private renderedMode: RenderMode | null = null;
+    private currentDayKey = "";
+    private activeEventId: string | null = null;
 
     constructor() {
         super();
@@ -41,21 +53,25 @@ export class PirateMapElement extends HTMLElement {
 
     disconnectedCallback() {
         this.resizeObserver?.disconnect();
+        this.resizeObserver = null;
     }
 
     attributeChangedCallback(name: string, oldValue: string, newValue: string) {
         if (oldValue === newValue) return;
-        if (name === "src") this.loadData(newValue);
+        if (name === "src" && newValue) this.loadData(newValue);
         if (name === "orientation" && this.cachedData.length > 0) {
             this.updateMap(this.cachedData);
         }
     }
 
     private setupResizeObserver() {
+        this.resizeObserver?.disconnect();
         this.resizeObserver = new ResizeObserver(() => {
+            // Only re-render when the mode flips; re-rendering on every width
+            // change would reset the scroll position.
             if (
                 this.cachedData.length > 0 &&
-                !this.getAttribute("orientation")
+                this.detectMode() !== this.renderedMode
             ) {
                 this.updateMap(this.cachedData);
             }
@@ -63,13 +79,18 @@ export class PirateMapElement extends HTMLElement {
         this.resizeObserver.observe(this);
     }
 
-    private detectOrientation(): MapOrientation {
+    /** orientation="horizontal" | "vertical" | "panels" forces a mode; otherwise by width. */
+    private detectMode(): RenderMode {
         const explicit = this.getAttribute("orientation");
-        if (explicit === "horizontal" || explicit === "vertical") {
+        if (
+            explicit === "horizontal" ||
+            explicit === "vertical" ||
+            explicit === "panels"
+        ) {
             return explicit;
         }
         const width = this.getBoundingClientRect().width || window.innerWidth;
-        return width < 800 ? "vertical" : "horizontal";
+        return width < MOBILE_BREAKPOINT ? "panels" : "horizontal";
     }
 
     async loadData(url: string) {
@@ -84,20 +105,82 @@ export class PirateMapElement extends HTMLElement {
 
     private render() {
         this.shadow.innerHTML = `
-      <style>${mapStyles}</style>
-      <div class="parchment-frame">
-        <svg preserveAspectRatio="xMidYMid meet" id="map-svg"></svg>
-      </div>
+      <style>${mapStyles}
+${mobilePanelStyles}</style>
+      <div class="parchment-frame"></div>
     `;
+        this.renderedMode = null;
+        this.bindInteractions(); // once per frame
     }
 
-    private updateMap(days: DayData[]) {
-        const container = this.shadow.querySelector(".parchment-frame");
-        const svg = this.shadow.querySelector("#map-svg");
-        if (!svg || !container) return;
+    // ------------------------------------------------------------------
+    // Rendering
+    // ------------------------------------------------------------------
 
-        const currentDayKey = getCurrentWeekDay();
-        const orientation = this.detectOrientation();
+    private updateMap(days: DayData[]) {
+        const frame =
+            this.shadow.querySelector<HTMLElement>(".parchment-frame");
+        if (!frame) return;
+
+        const mode = this.detectMode();
+        this.currentDayKey = getCurrentWeekDay();
+
+        if (mode === "panels") this.updatePanels(frame, days);
+        else this.updateCanvasMap(frame, days, mode);
+
+        this.renderedMode = mode;
+    }
+
+    /** Mobile: one snap panel per island. Old islands, old route, narrower cards. */
+    private updatePanels(frame: HTMLElement, days: DayData[]) {
+        const layout = layoutMobileArchipelago(days);
+        // sets island.inlandPath, so it must run before rendering
+        const masterRouteD = generateSeamlessMasterRoute(layout.islands);
+
+        const today =
+            layout.islands.find(
+                (isl) => isl.dayData.day === this.currentDayKey,
+            ) ?? layout.islands[0];
+        this.activeEventId = getActiveEventId(today.dayData);
+
+        frame.classList.add("is-panels");
+        frame.innerHTML = `<div class="island-scroller">${renderMobilePanels(
+            layout,
+            masterRouteD,
+            this.currentDayKey,
+            this.activeEventId,
+        )}</div>`;
+
+        const scroller = frame.querySelector<HTMLElement>(".island-scroller");
+        if (!scroller) return;
+
+        const scrollToToday = () => {
+            const panel = scroller.querySelector<HTMLElement>(
+                `.island-panel[data-day="${today.dayData.day}"]`,
+            );
+            if (!panel) return;
+            scroller.scrollLeft =
+                panel.offsetLeft -
+                (scroller.clientWidth - panel.offsetWidth) / 2;
+        };
+        scrollToToday();
+        requestAnimationFrame(scrollToToday); // layout may not be final yet
+    }
+
+    /** Desktop: the whole map on one canvas (unchanged). */
+    private updateCanvasMap(
+        frame: HTMLElement,
+        days: DayData[],
+        orientation: MapOrientation,
+    ) {
+        if (!frame.querySelector("#map-svg")) {
+            frame.classList.remove("is-panels");
+            frame.innerHTML = `<svg preserveAspectRatio="xMidYMid meet" id="map-svg"></svg>`;
+        }
+        const svg = frame.querySelector("#map-svg");
+        if (!svg) return;
+
+        const currentDayKey = this.currentDayKey;
         const { islands, totalWidth, totalHeight } = layoutArchipelago(
             days,
             orientation,
@@ -110,6 +193,7 @@ export class PirateMapElement extends HTMLElement {
             islands.find((isl) => isl.dayData.day === currentDayKey) ||
             islands[0];
         const activeEventId = getActiveEventId(currentIsland.dayData);
+        this.activeEventId = activeEventId;
 
         const wavePoints: Point[] =
             orientation === "horizontal"
@@ -126,6 +210,21 @@ export class PirateMapElement extends HTMLElement {
                       { x: 100, y: totalHeight * 0.5 },
                       { x: 900, y: totalHeight - 120 },
                   ];
+
+        const activeIdx = activeEventId
+            ? currentIsland.dayData.events.findIndex(
+                  (e) => e.id === activeEventId,
+              )
+            : -1;
+        const shipPos: Point =
+            currentIsland.eventPoints[activeIdx] ?? currentIsland.entryPoint;
+
+        // hard-coded offset is negative on narrow canvases; only draw when inside the map
+        const decoShipX = totalWidth - 1900;
+        const decoShip =
+            decoShipX > 0
+                ? `<g class="map-deko">${renderShip({ x: decoShipX, y: totalHeight - 180 })}</g>`
+                : "";
 
         svg.innerHTML = `
         <defs>
@@ -151,12 +250,10 @@ export class PirateMapElement extends HTMLElement {
         <g class="map-deko">${renderCompassRose({ x: totalWidth - 90, y: 85 })}</g>
         <g class="map-deko">${renderSeaWaves(wavePoints)}</g>
         <g class="map-deko">${renderSeaMonster({ x: totalWidth - 140, y: totalHeight - 140 })}</g>
-        <g class="map-deko">${renderShip({ x: totalWidth - 1900, y: totalHeight - 180 })}</g>
-
+        ${decoShip}
 
         <!-- Sea Path -->
         <path class="map-bg" d="${masterRouteD}" fill="none" stroke="#a71d1d" stroke-width="4.5" stroke-dasharray="12, 9" stroke-linecap="round" />
-
 
         <!-- Interactive Islands and Events -->
         ${islands
@@ -171,47 +268,46 @@ export class PirateMapElement extends HTMLElement {
             })
             .join("")}
 
+        <!-- Flagship -->
+        ${renderDockedShip(shipPos)}
       `;
-
-        this.attachInteractions(days, currentDayKey, activeEventId);
     }
 
-    private attachInteractions(
-        days: DayData[],
-        currentDayKey: string,
-        activeEventId: string | null,
-    ) {
-        const container = this.shadow.querySelector(".parchment-frame");
-        if (!container) return;
+    // ------------------------------------------------------------------
+    // Interactions
+    // ------------------------------------------------------------------
 
-        container.addEventListener("click", (e: Event) => {
+    /** Bound exactly once per frame; reads this.cachedData at click time. */
+    private bindInteractions() {
+        const frame = this.shadow.querySelector(".parchment-frame");
+        if (!frame) return;
+
+        frame.addEventListener("click", (e: Event) => {
             const target = e.target as HTMLElement;
+            const days = this.cachedData;
 
             const node = target.closest<HTMLElement>(".event-node");
             if (node) {
                 e.stopPropagation();
                 const { event, day } = this.resolveEventData(node, days);
-                if (event && day) {
-                    this.openEventModal(event, day.label);
-                }
+                if (event && day) this.openEventModal(event, day.label);
                 return;
             }
 
             const island = target.closest<HTMLElement>(".island-group");
             if (island) {
-                const dayKey = island.getAttribute("data-day");
-
                 e.stopPropagation();
-                const day = days.find((d) => d.day === dayKey);
+                const day = days.find(
+                    (d) => d.day === island.getAttribute("data-day"),
+                );
                 if (day?.events) {
                     this.openIslandModal(
                         day,
                         day.label,
-                        currentDayKey,
-                        activeEventId,
+                        this.currentDayKey,
+                        this.activeEventId,
                     );
                 }
-                return;
             }
         });
     }
@@ -225,6 +321,10 @@ export class PirateMapElement extends HTMLElement {
 
         return { event, day };
     }
+
+    // ------------------------------------------------------------------
+    // Modals
+    // ------------------------------------------------------------------
 
     private openIslandModal(
         dayData: DayData,
@@ -273,7 +373,11 @@ export class PirateMapElement extends HTMLElement {
         });
     }
 
-    private openEventModal(event: any, dayLabel: string, onBack?: () => void) {
+    private openEventModal(
+        event: MapEvent,
+        dayLabel: string,
+        onBack?: () => void,
+    ) {
         const container = this.shadow.querySelector(".parchment-frame");
         if (!container) return;
 
@@ -289,9 +393,7 @@ export class PirateMapElement extends HTMLElement {
 
         const handleClose = () => {
             backdrop?.remove();
-            if (onBack) {
-                onBack();
-            }
+            if (onBack) onBack();
         };
 
         closeBtn?.addEventListener("click", handleClose);

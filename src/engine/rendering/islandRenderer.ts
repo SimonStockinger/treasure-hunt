@@ -1,13 +1,34 @@
 import type { MapEvent, Point, Island } from "../../types";
-import { renderDockedShip, renderTerrainFeature } from "./terrainRenderer";
+import { renderTerrainFeature, renderSvgAsset } from "./terrainRenderer";
 import { getIslandConfig } from "../data_generation/islandGenerator";
 import { pseudoRandom } from "../util/random";
+import { renderMobileEventStation } from "./mobileEventRenderer";
+
+import treasureChestSvg from "../../assets/environment/island/chest-treasure-svgrepo-com.svg";
+import hookSvg from "../../assets/environment/island/hook-svgrepo-com.svg";
+import treasureMapSvg from "../../assets/environment/island/treasure-map-svgrepo-com.svg";
+import deadPirateSvg from "../../assets/environment/island/dead-pirate-svgrepo-com.svg";
+import jollyRogerSvg from "../../assets/environment/island/jolly-roger-piracy-svgrepo-com.svg";
+import parrotSvg from "../../assets/environment/island/parrot-svgrepo-com.svg";
+import rumSvg from "../../assets/environment/island/rum-svgrepo-com.svg";
+
+// One unique atmospheric asset per island index — zero repetition across the map
+const ISLAND_VIGNETTES = [
+    { svg: parrotSvg, size: 24, label: "parrot" },
+    { svg: treasureMapSvg, size: 26, label: "map" },
+    { svg: rumSvg, size: 22, label: "rum" },
+    { svg: jollyRogerSvg, size: 28, label: "flag" },
+    { svg: hookSvg, size: 22, label: "hook" },
+    { svg: deadPirateSvg, size: 28, label: "skeleton" },
+    { svg: treasureChestSvg, size: 34, label: "chest" },
+];
 
 export function renderArchipelagoIsland(
     island: Island,
     isCurrentDay: boolean,
     activeEventId: string | null,
     isLast: boolean,
+    mobile: boolean = false,
 ): string {
     const { dayData, index, center, radiusX, radiusY, eventPoints } = island;
     const seed = (index + 1) * 42;
@@ -18,15 +39,36 @@ export function renderArchipelagoIsland(
     const sandCoast = generateCoastline(center, radiusX, radiusY, seed, 16);
     const land = generateCoastline(center, radiusX, radiusY, seed, 0);
 
+    // Pick exactly ONE unique thematic asset for this island
+    const vignette = ISLAND_VIGNETTES[index % ISLAND_VIGNETTES.length];
+
+    // Place it on the side with fewer cards (alternating by island parity)
+    // Cards alternate: even events go right, odd events go left.
+    // Placing the vignette in the upper-left or upper-right corner keeps cards clear.
+    const sideSign = index % 2 === 0 ? -1 : 1;
+    const vignettePos: Point = {
+        x: center.x + sideSign * (radiusX * 0.48),
+        y: center.y - radiusY * 0.42,
+    };
+
     return `
     <g class="island-group ${isCurrentDay ? "active-today" : ""}" data-day="${dayData.day}">
-      <!-- Coastline and Island -->
-      <path d="${reefRing}" fill="none" stroke="#6d4c32" stroke-width="1.6" stroke-dasharray="4,4" opacity="0.45" />
-      <path d="${sandCoast}" fill="${config.beachColor}" stroke="#5d4037" stroke-width="2" opacity="0.85" />
+      <!-- Coastlines & Land -->
+      <path d="${reefRing}" fill="none" stroke="#6d4c32" stroke-width="1.6" stroke-dasharray="4,4" opacity="0.35" />
+      <path d="${sandCoast}" fill="${config.beachColor}" stroke="#5d4037" stroke-width="1.8" opacity="0.8" />
       <path d="${land}"
             fill="${config.landColor}"
             stroke="#3e2723"
-            stroke-width="${isCurrentDay ? "3.8" : "2.6"}" />
+            stroke-width="${isCurrentDay ? "3.6" : "2.4"}" />
+
+      <!-- Single Island Vignette (tucked into open corner, faded into parchment) -->
+      ${renderSvgAsset(
+          vignette.svg,
+          vignettePos,
+          vignette.size,
+          (seed % 20) - 10,
+          1,
+      )}
 
       <!-- Island Banner -->
       <g transform="translate(${center.x}, ${center.y - radiusY - 20})">
@@ -36,19 +78,23 @@ export function renderArchipelagoIsland(
         </text>
       </g>
 
-      <!-- Terrain Feature -->
-      <g transform="translate(${center.x + radiusX * 0.58}, ${center.y - radiusY * 0.38}) scale(1.15)">
+      <!-- Terrain Landmark (volcano / fortress / trees) -->
+      <g transform="translate(${center.x - sideSign * (radiusX * 0.45)}, ${center.y + radiusY * 0.38}) scale(1.0)">
         ${renderTerrainFeature({ x: 0, y: 0 }, config.terrain)}
       </g>
 
+      <!-- Inland Footpath -->
       <path class="map-bg" d="${island.inlandPath}" fill="none" stroke="#3a3335" stroke-width="3" stroke-dasharray="8, 12" stroke-linecap="round" />
 
-      <!-- Events along vertical axis -->
+      <!-- Event Stations -->
       ${dayData.events
           .map((event, eIdx) => {
               const pt = eventPoints[eIdx] || center;
               const isActive = isCurrentDay && event.id === activeEventId;
-              return renderEventStation(
+              const renderStation = mobile
+                  ? renderMobileEventStation
+                  : renderEventStation;
+              return renderStation(
                   event,
                   pt.x,
                   pt.y,
@@ -99,9 +145,6 @@ export interface EventCardDimensions {
     boxH: number;
 }
 
-/**
- * Calculates card size based on content text lengths.
- */
 export function getEventCardDimensions(
     event: MapEvent,
     isActive: boolean,
@@ -126,10 +169,6 @@ export function getEventCardDimensions(
     return { boxW, boxH };
 }
 
-/**
- * Renders the event card SVG elements.
- * Can be positioned using custom offsetX/offsetY (defaults to 0, 0).
- */
 export function renderEventStationCard(
     event: MapEvent,
     isActive: boolean,
@@ -156,7 +195,7 @@ export function renderEventStationCard(
        ${
            isActive
                ? `
-         <g transform="translate(${boxW - 24}, ${boxH / 2 + 12}) scale(1.4)">
+         <g transform="translate(${boxW - 24},${boxH / 2 + 12}) scale(1.4)">
            <text x="1" y="1" font-size="30" font-weight="900" fill="#e8d8ba" text-anchor="middle" opacity="0.9">✕</text>
            <text x="0" y="0" font-size="30" font-weight="900" fill="#a71d1d" text-anchor="middle">✕</text>
          </g>
@@ -184,9 +223,7 @@ export function renderEventStationCard(
      </g>
    `;
 }
-/**
- * Renders the node pin on the map along with the attached event card.
- */
+
 export function renderEventStation(
     event: MapEvent,
     x: number,
@@ -209,15 +246,10 @@ export function renderEventStation(
        data-day="${dayKey}">
 
       <g class="event-node-inner">
-        <!-- Point -->
         <circle cx="0" cy="0" r="${isActive ? "11" : "8"}"
                 fill="${isActive ? "#a71d1d" : "#4e342e"}"
                 stroke="#f4ebd9" stroke-width="${isActive ? "3.5" : "2.2"}" />
 
-        <!-- Flaggship -->
-        ${isActive ? renderDockedShip({ x: 0, y: 0 }) : ""}
-
-        <!-- Attached Note Card -->
         ${renderEventStationCard(event, isActive, boxX, boxY)}
       </g>
     </g>
