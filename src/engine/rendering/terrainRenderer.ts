@@ -238,44 +238,6 @@ export function renderTerrainFeature(
     }
 }
 
-/**
- * Generates thematic environment decorations for an island or beach cluster.
- */
-export function renderIslandClutter(origin: Point, seed: number = 0): string {
-    const assets = [
-        { svg: rumSvg, size: 22, offset: { x: -28, y: 15 }, rot: 12 },
-        { svg: swordSvg, size: 26, offset: { x: 24, y: 18 }, rot: -35 },
-        { svg: jollyRogerSvg, size: 30, offset: { x: 32, y: -22 }, rot: 0 },
-        { svg: deadPirateSvg, size: 32, offset: { x: -30, y: -18 }, rot: 0 },
-        { svg: hookSvg, size: 20, offset: { x: 10, y: 24 }, rot: 45 },
-        { svg: parrotSvg, size: 26, offset: { x: -16, y: -30 }, rot: 0 },
-        { svg: treasureMapSvg, size: 28, offset: { x: 26, y: -10 }, rot: -10 },
-    ];
-
-    // Pick 2 items deterministically based on seed
-    const first = assets[Math.abs(seed) % assets.length];
-    const second = assets[Math.abs(seed + 3) % assets.length];
-
-    return `
-    <g class="island-clutter">
-      ${renderSvgAsset(
-          first.svg,
-          { x: origin.x + first.offset.x, y: origin.y + first.offset.y },
-          first.size,
-          first.rot,
-          0.8,
-      )}
-      ${renderSvgAsset(
-          second.svg,
-          { x: origin.x + second.offset.x, y: origin.y + second.offset.y },
-          second.size,
-          second.rot,
-          0.8,
-      )}
-    </g>
-  `;
-}
-
 export function renderDockedShip(
     pos: Point,
     shipSvgUrl: string = dockedShipSvg,

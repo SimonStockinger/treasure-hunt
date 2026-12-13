@@ -3,15 +3,23 @@ import type {
     Point,
     MapOrientation,
     Island,
-    ArchipelagoResult,
+    MapLayout,
 } from "../../types";
 import { posPseudoRandom } from "../util/random";
+import { generateSeamlessMasterRoute } from "../rendering/seamlessPath";
+import { getEventCardDimensions } from "../rendering/eventStations";
+import { coastlineYBounds, islandSeed, SAND_EXPAND } from "../rendering/islandShape";
 
-const WEEK_KEYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"] as const;
+// horizontal rows: minimum positions (= the original fixed layout), grown as needed
+const ROW_TOP_Y = 270;
+const ROW_DISTANCE = 360;
+const MIN_CANVAS_HEIGHT = 900;
+const ROW_GAP = 24; // between a top-row island's lowest content and a bottom-row banner
+const EDGE_PAD = 30; // between island content and the canvas edge
+const BANNER_TOP = 38; // banner: centered 20 above the land radius, 36 high
 
 interface OrientationConfig {
     canvasWidth: number | null;
-    canvasHeight: number | null;
     overlapFactor: number;
     endPadding: number;
     startCoord: number;
@@ -33,7 +41,6 @@ interface OrientationConfig {
 
 const VERTICAL_CONFIG: OrientationConfig = {
     canvasWidth: 1000,
-    canvasHeight: null,
     overlapFactor: 0.88,
     endPadding: 120,
     startCoord: 160,
@@ -53,7 +60,6 @@ const VERTICAL_CONFIG: OrientationConfig = {
 
 const HORIZONTAL_CONFIG: OrientationConfig = {
     canvasWidth: null,
-    canvasHeight: 900,
     overlapFactor: 0.9,
     endPadding: 160,
     startCoord: 180,
@@ -61,7 +67,7 @@ const HORIZONTAL_CONFIG: OrientationConfig = {
         radiusX: 100 + eventCount * 12 + (hasMain ? 20 : 0),
         radiusY: 140 + eventCount * 18 + (hasMain ? 20 : 0),
     }),
-    computeCrossCoord: (isTop) => (isTop ? 270 : 630),
+    computeCrossCoord: (isTop) => (isTop ? 270 : 630), // provisional, see separateRows
     computeDefaultPoints: (center, radiusX, radiusY, isTop) => {
         const offsetY = (isTop ? 1 : -1) * radiusY * 0.6;
         return {
@@ -71,10 +77,16 @@ const HORIZONTAL_CONFIG: OrientationConfig = {
     },
 };
 
+/**
+ * Organic archipelago on a single canvas ("map" view and wide "scroll-y").
+ * Island size grows with the number of events; cards alternate left/right.
+ *
+ * @param week normalized week (see normalizeWeek)
+ */
 export function layoutArchipelago(
-    days: DayData[],
+    week: DayData[],
     orientation: MapOrientation = "vertical",
-): ArchipelagoResult {
+): MapLayout {
     const isVertical = orientation === "vertical";
     const config = isVertical ? VERTICAL_CONFIG : HORIZONTAL_CONFIG;
     const islands: Island[] = [];
@@ -82,13 +94,7 @@ export function layoutArchipelago(
     let currentMainCoord = config.startCoord;
     let prevRadiusMain = 0;
 
-    WEEK_KEYS.forEach((key, index) => {
-        const dayData = days.find((d) => d.day === key) ?? {
-            day: key as any,
-            label: key,
-            events: [],
-        };
-
+    week.forEach((dayData, index) => {
         const eventCount = Math.max(dayData.events.length, 1);
         const hasMain = dayData.events.some((e) => e.isMainEvent);
         const { radiusX, radiusY } = config.computeRadii(eventCount, hasMain);
@@ -130,22 +136,86 @@ export function layoutArchipelago(
             entryPoint,
             exitPoint,
             eventPoints,
+            inlandPath: "", // set by generateSeamlessMasterRoute
         });
     });
 
     const totalDimension =
         currentMainCoord + prevRadiusMain + config.endPadding;
+    const totalHeight = isVertical
+        ? totalDimension
+        : separateRows(islands);
+
+    const route = generateSeamlessMasterRoute(islands);
 
     return {
         islands,
         totalWidth: isVertical
             ? (config.canvasWidth as number)
             : totalDimension,
-        totalHeight: isVertical
-            ? totalDimension
-            : (config.canvasHeight as number),
-        orientation,
+        totalHeight,
+        route,
     };
+}
+
+/** How far an island's content reaches above and below its center. */
+function verticalExtent(isl: Island): { above: number; below: number } {
+    const { center, radiusX, radiusY, dayData, eventPoints } = isl;
+    const sand = coastlineYBounds(center, radiusX, radiusY, islandSeed(isl.index), SAND_EXPAND);
+
+    let below = sand.maxY - center.y;
+    dayData.events.forEach((event, i) => {
+        const pt = eventPoints[i];
+        if (!pt) return;
+        // active cards are not taller, only their shadow grows
+        const { boxH } = getEventCardDimensions(event, false);
+        below = Math.max(below, pt.y + boxH / 2 - center.y);
+    });
+
+    const above = Math.max(radiusY + BANNER_TOP, center.y - sand.minY);
+    return { above, below };
+}
+
+function shiftIsland(isl: Island, dy: number) {
+    const move = (p: Point) => ({ x: p.x, y: p.y + dy });
+    isl.center = move(isl.center);
+    isl.entryPoint = move(isl.entryPoint);
+    isl.exitPoint = move(isl.exitPoint);
+    isl.eventPoints = isl.eventPoints.map(move);
+}
+
+/**
+ * Horizontal layout: places the top row (even days) and bottom row (odd days)
+ * so that no island's cards or coast reach into a neighbour's banner, and
+ * grows the canvas height when the islands are tall. Returns the canvas height.
+ */
+function separateRows(islands: Island[]): number {
+    const ext = islands.map(verticalExtent);
+    const isTop = (i: number) => i % 2 === 0;
+    const rowMax = (top: boolean, key: "above" | "below") =>
+        Math.max(0, ...ext.filter((_, i) => isTop(i) === top).map((e) => e[key]));
+
+    const topY = Math.max(ROW_TOP_Y, EDGE_PAD + rowMax(true, "above"));
+
+    // bottom islands sit diagonally between two top islands and overlap both in x
+    let distance = ROW_DISTANCE;
+    islands.forEach((_, j) => {
+        if (isTop(j)) return;
+        for (const i of [j - 1, j + 1]) {
+            if (ext[i]) distance = Math.max(distance, ext[i].below + ext[j].above + ROW_GAP);
+        }
+    });
+    const bottomY = topY + distance;
+
+    islands.forEach((isl, i) => shiftIsland(isl, (isTop(i) ? topY : bottomY) - isl.center.y));
+
+    return Math.ceil(
+        Math.max(
+            MIN_CANVAS_HEIGHT,
+            topY + rowMax(true, "below") + EDGE_PAD,
+            bottomY + rowMax(false, "below") + EDGE_PAD,
+        ),
+    );
 }
 
 function resolveBoundaryPoints(
