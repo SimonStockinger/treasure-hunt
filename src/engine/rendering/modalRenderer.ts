@@ -1,8 +1,6 @@
-import type { DayData, MapEvent, Point } from "../../types";
-import {
-    renderEventStationCard,
-    getEventCardDimensions,
-} from "./islandRenderer";
+import type { DayData, MapEvent } from "../../types";
+import { renderEventStationCard, getEventCardDimensions } from "./eventStations";
+import { esc } from "../util/escape";
 
 export function renderEventModal(event: MapEvent, dayLabel: string): string {
     return `
@@ -10,18 +8,18 @@ export function renderEventModal(event: MapEvent, dayLabel: string): string {
       <div class="parchment-modal-scroll" role="dialog">
         <button class="modal-close" id="modal-close-btn" aria-label="Schließen">&times;</button>
 
-        <div class="modal-tag">${dayLabel.toUpperCase()}</div>
-        <h2 class="modal-title">${event.title}</h2>
+        <div class="modal-tag">${esc(dayLabel.toUpperCase())}</div>
+        <h2 class="modal-title">${esc(event.title)}</h2>
 
         <div class="modal-meta">
           <div class="modal-meta-item">
-            <strong>Zeit:</strong> ${event.time || "Ganztägig"}
+            <strong>Zeit:</strong> ${esc(event.time || "Ganztägig")}
           </div>
           ${
               event.location
                   ? `
             <div class="modal-meta-item">
-              <strong>Ort:</strong> ${event.location}
+              <strong>Ort:</strong> ${esc(event.location)}
             </div>
           `
                   : ""
@@ -31,7 +29,7 @@ export function renderEventModal(event: MapEvent, dayLabel: string): string {
         <div class="modal-divider">~ ☠ ~</div>
 
         <p class="modal-desc">
-          ${event.description || ""}
+          ${esc(event.description)}
         </p>
       </div>
     </div>
@@ -77,7 +75,7 @@ export function renderIslandModal(
       <div class="parchment-modal-scroll" role="dialog">
         <button class="modal-close" id="modal-close-btn" aria-label="Schließen">&times;</button>
 
-        <div class="modal-tag">${dayLabel.toUpperCase()}</div>
+        <div class="modal-tag">${esc(dayLabel.toUpperCase())}</div>
 
         <svg class="island-modal-svg" viewBox="0 0 ${panelWidth} ${totalHeight}" width="100%">
           ${cards.join("")}

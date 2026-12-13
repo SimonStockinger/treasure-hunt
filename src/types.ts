@@ -41,13 +41,14 @@ export interface Point {
     y: number;
 }
 
-export interface MapOptions {
-    width: number;
-    height: number;
-    theme?: "parchment" | "night" | "treasure";
-}
-
 export type MapOrientation = "horizontal" | "vertical";
+
+/** Pre-measured text of a compact event card (strip views). */
+export interface CompactCardMetrics {
+    titleLines: string[];
+    locationLines: string[];
+    height: number;
+}
 
 export interface Island {
     dayData: DayData;
@@ -58,12 +59,16 @@ export interface Island {
     entryPoint: Point;
     exitPoint: Point;
     eventPoints: Point[];
-    inlandPath?: string;
+    /** Dashed footpath across the island, through all event pins. */
+    inlandPath: string;
+    /** Only set by the strip layout (compact cards). */
+    cards?: CompactCardMetrics[];
 }
 
-export interface ArchipelagoResult {
+/** Result of every layout: islands in one SVG coordinate system plus the sea route. */
+export interface MapLayout {
     islands: Island[];
     totalWidth: number;
     totalHeight: number;
-    orientation: MapOrientation;
+    route: string;
 }

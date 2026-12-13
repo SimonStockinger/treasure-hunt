@@ -10,6 +10,7 @@
 
 .parchment-frame {
     position: relative;
+    box-sizing: border-box; /* the border must not make the frame wider than its container */
     width: 100%;
     background: #d8c29d;
     border: 10px solid #2b1810;

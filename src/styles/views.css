@@ -1,0 +1,129 @@
+/* ==================================================================
+   View modes. Skeleton: .parchment-frame > .map-viewport > content
+   ================================================================== */
+
+.map-viewport {
+    position: relative; /* offsets of the snap points are measured against this */
+}
+
+/* ---------- contained scrolling (scroll-x, scroll-y scroll="contained") ---------- */
+.parchment-frame.is-contained .map-viewport {
+    overscroll-behavior: contain; /* swiping the map never scrolls the page */
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+}
+.parchment-frame.is-contained .map-viewport::-webkit-scrollbar {
+    display: none;
+}
+.parchment-frame.is-contained:not(.is-strip-x) .map-viewport {
+    overflow-x: hidden;
+    overflow-y: auto;
+    /* window height; set via max-height attribute or the CSS variable on the host */
+    max-height: var(--treasure-hunt-max-height, 80vh);
+}
+
+/* viewport-fixed vignette: the map looks like it is viewed through a frame */
+.parchment-frame.is-contained::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    box-shadow: inset 0 0 55px rgba(70, 44, 25, 0.5);
+}
+
+/* ---------- strip views (compact islands) ---------- */
+.parchment-frame.is-strip {
+    border-width: 4px;
+    border-radius: 8px;
+    background: #eedcba;
+}
+
+.strip-track {
+    --scale: 1;
+    position: relative;
+    background-color: #eedcba;
+    /* paper grain as a small tiled image (cheap to scroll, unlike a huge SVG filter) */
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.04' numOctaves='4' stitchTiles='stitch'/%3E%3CfeDiffuseLighting lighting-color='%23eedcba' surfaceScale='2.8'%3E%3CfeDistantLight azimuth='60' elevation='65'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+    background-size: calc(300px * var(--scale));
+}
+.strip-track > svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+/* invisible scroll-snap targets, one per island */
+.snap-point {
+    position: absolute;
+    pointer-events: none;
+}
+
+/* x: fixed SVG-unit -> px scale (set from JS), scrolls horizontally */
+.parchment-frame.is-strip-x .map-viewport {
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+}
+.is-strip-x .strip-track {
+    width: calc(var(--map-w) * 1px * var(--scale));
+    height: calc(var(--map-h) * 1px * var(--scale));
+}
+.is-strip-x .snap-point {
+    top: 0;
+    bottom: 0;
+    left: var(--slot-start);
+    width: var(--slot-size);
+    scroll-snap-align: center;
+    scroll-snap-stop: always;
+}
+
+/* y: scales with the container width (capped, so text does not get huge) */
+.parchment-frame.is-strip-y.is-contained .map-viewport {
+    scroll-snap-type: y proximity;
+}
+.is-strip-y .strip-track {
+    width: 100%;
+    max-width: calc(var(--map-w) * 1.3px);
+    margin-inline: auto;
+    aspect-ratio: var(--map-w) / var(--map-h);
+    background-size: 300px;
+}
+.is-strip-y .snap-point {
+    left: 0;
+    right: 0;
+    top: var(--slot-start);
+    height: var(--slot-size);
+    scroll-snap-align: start;
+}
+
+/* compact cards: no scaling (it would grow out of the island), pulse the pin instead */
+.is-strip .event-node-inner,
+.is-strip .event-node:hover .event-node-inner,
+.is-strip .is-current-active .event-node-inner {
+    transform: none;
+    animation: none;
+}
+.is-strip .is-current-active .event-node-inner > circle {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: currentPulse 2.2s ease-in-out infinite alternate;
+}
+
+/* ---------- modals ---------- */
+/* Outside the landscape map the frame can be taller than the screen (or scroll
+   itself), so the modal is centered in the viewport instead of the frame. */
+.parchment-frame:not([data-view="map"]) .parchment-modal-backdrop {
+    position: fixed;
+}
+
+/* ---------- canvas views ---------- */
+/* vertical archipelago (wide scroll-y): don't blow the 1000-unit map up on big screens */
+.is-canvas.is-vertical svg {
+    max-width: 1100px;
+    margin-inline: auto;
+}
+.parchment-frame.is-canvas.is-vertical {
+    background: #eedcba;
+}

@@ -10,8 +10,8 @@ const DAY_MAP: Record<number, WeekDay> = {
     6: "Sa",
 };
 
-export function getCurrentWeekDay(): WeekDay {
-    const dayIndex = new Date().getDay();
+export function getCurrentWeekDay(now: Date = new Date()): WeekDay {
+    const dayIndex = now.getDay();
     return DAY_MAP[dayIndex];
 }
 

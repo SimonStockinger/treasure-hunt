@@ -80,21 +80,57 @@ See [example.json](/public/example.json) for further reference.
 
 ## Usage
 
-### Topic
+Load the bundle and place the element anywhere on the page. It fills the width of its container.
 
-<details>
-<summary><strong>Navigation</strong></summary>
+```html
+<script type="module" src="treasure-hunt.es.js"></script>
 
-| Key                                | Action                                   |
-| ---------------------------------- | ---------------------------------------- |
-| `j` / `k` or `↓` / `↑`             | Move down/up                             |
-| `g` / `G` or `Home` / `End`        | Jump to top/bottom                       |
-| `p`                                | Jump to parent heading                   |
-| `d` / `u` or `PageDown` / `PageUp` | Page down/up                             |
-| `Tab`                              | Switch focus between outline and content |
-| `1`-`9`                            | Jump to heading by number                |
+<treasure-hunt src="./week.json"></treasure-hunt>
+```
 
-</details>
+### View modes
+
+| `view`           | Description                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `auto` (default) | Picks a mode from the **container** width: `desktop-view` at/above `breakpoint`, otherwise `mobile-view`. Re-evaluated whenever the container resizes. |
+| `map`            | Landscape map, the whole week at a glance.                                                                                                       |
+| `scroll-x`       | Continuous map that scrolls horizontally and snaps to one island per screen. Opens at today's island.                                            |
+| `scroll-y`       | Map that scrolls vertically. Wide containers get the organic archipelago, narrow ones a compact column of islands.                                 |
+
+### Attributes
+
+| Attribute      | Values                         | Default    | Description                                                                 |
+| -------------- | ------------------------------ | ---------- | --------------------------------------------------------------------------- |
+| `src`          | URL                            |            | Schedule JSON (see [JSON Format](#json-format)).                             |
+| `view`         | `auto` `map` `scroll-x` `scroll-y` | `auto` | View mode.                                                                  |
+| `mobile-view`  | `map` `scroll-x` `scroll-y`    | `scroll-x` | Mode used by `auto` below the breakpoint.                                   |
+| `desktop-view` | `map` `scroll-x` `scroll-y`    | `map`      | Mode used by `auto` at/above the breakpoint.                                |
+| `breakpoint`   | number (px)                    | `800`      | Container width separating narrow from wide.                                |
+| `scroll`       | `page` `contained`             | `page`     | `scroll-y` only: scroll with the page, or inside a window on the map.       |
+| `max-height`   | CSS length                     | `80vh`     | Height of the `contained` window. Also settable via `--treasure-hunt-max-height`. |
+
+`orientation="horizontal|vertical|panels"` from earlier versions still works as an alias of `view`.
+
+### Examples
+
+```html
+<!-- landscape map on desktop, vertical list-like map on phones -->
+<treasure-hunt src="week.json" mobile-view="scroll-y"></treasure-hunt>
+
+<!-- always a vertically scrolling map inside a 600px window -->
+<treasure-hunt src="week.json" view="scroll-y" scroll="contained" max-height="600px"></treasure-hunt>
+
+<!-- always the horizontal island carousel -->
+<treasure-hunt src="week.json" view="scroll-x"></treasure-hunt>
+```
+
+### JavaScript API
+
+```js
+const map = document.querySelector("treasure-hunt");
+map.data = [{ day: "Mo", label: "Montag", events: [] }]; // instead of src
+map.view = "scroll-y";
+```
 
 ## Releases
 
@@ -124,6 +160,21 @@ Artifacts are output to `target/release-artifacts/`.
 ## Documentation
 
 ### Architecture
+
+```
+src/
+  PirateMapElement.ts   custom element: attributes, data loading, view selection, clicks, modals
+  views/                one module per rendering technique, selected by resolveView.ts
+    canvasView.ts       organic archipelago on one SVG  (map, wide scroll-y)
+    stripView.ts        compact islands on a scrolling strip (scroll-x, narrow scroll-y)
+  engine/
+    scene.ts            normalized week, today, active event (shared by all views)
+    layout/             island placement: archipelagoLayout, stripLayout, compactCard
+    rendering/          islands, event cards, routes, terrain/decoration, modals
+  styles/               map.css (base), views.css (view modes), modal.css
+```
+
+Adding a view mode = one new `MapView` in `src/views/` plus a case in `resolveView.ts`.
 
 ## Roadmap
 

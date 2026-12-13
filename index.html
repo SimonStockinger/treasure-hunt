@@ -4,12 +4,72 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>Piratiger Wochenplan</title>
+        <style>
+            body {
+                background-color: #2b2b2b;
+                padding: 2rem;
+                margin: 0;
+                font-family: serif;
+                color: #e8d5b5;
+            }
+            h1 {
+                text-align: center;
+            }
+            .demo-controls {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 0.5rem 1.5rem;
+                justify-content: center;
+                margin-bottom: 1rem;
+            }
+            @media (max-width: 600px) {
+                body {
+                    padding: 0.75rem;
+                }
+            }
+        </style>
     </head>
-    <body style="background-color: #2b2b2b; padding: 2rem">
-        <h1 style="color: #e8d5b5; text-align: center; font-family: serif">
-            Kaperfahrten der Woche
-        </h1>
+    <body>
+        <h1>Kaperfahrten der Woche</h1>
+
+        <!-- Demo only: lets you try every view mode -->
+        <form class="demo-controls">
+            <label>
+                Ansicht
+                <select name="view">
+                    <option value="auto">auto</option>
+                    <option value="map">map</option>
+                    <option value="scroll-x">scroll-x</option>
+                    <option value="scroll-y">scroll-y</option>
+                </select>
+            </label>
+            <label>
+                Scrollen (scroll-y)
+                <select name="scroll">
+                    <option value="page">page</option>
+                    <option value="contained">contained</option>
+                </select>
+            </label>
+        </form>
+
         <treasure-hunt src="./example.json"></treasure-hunt>
+
         <script type="module" src="./src/main.ts"></script>
+        <script type="module">
+            const map = document.querySelector("treasure-hunt");
+            const form = document.querySelector(".demo-controls");
+            const params = new URLSearchParams(location.search);
+            for (const name of ["view", "scroll"]) {
+                if (params.has(name)) {
+                    form.elements[name].value = params.get(name);
+                    map.setAttribute(name, params.get(name));
+                }
+            }
+            form.addEventListener("change", (e) => {
+                map.setAttribute(e.target.name, e.target.value);
+                params.set(e.target.name, e.target.value);
+                history.replaceState(null, "", `?${params}`);
+            });
+        </script>
     </body>
 </html>

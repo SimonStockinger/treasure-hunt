@@ -1,5 +1,9 @@
 import type { Point, Island } from "../../types";
 
+/**
+ * Route through all islands of the archipelago layout.
+ * Side effect: fills island.inlandPath (the island's own part of the route).
+ */
 export function generateSeamlessMasterRoute(islands: Island[]): string {
     if (islands.length === 0) return "";
 
@@ -52,7 +56,7 @@ export function generateSeamlessMasterRoute(islands: Island[]): string {
     return segments.join(" ");
 }
 
-function generateInlandSubPath(pts: Point[]): string {
+export function generateInlandSubPath(pts: Point[]): string {
     let d = "";
     for (let j = 0; j < pts.length - 1; j++) {
         const p1 = pts[j];
