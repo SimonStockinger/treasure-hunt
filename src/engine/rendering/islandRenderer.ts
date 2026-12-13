@@ -1,16 +1,37 @@
 import type { MapEvent, Point, Island } from "../../types";
-import { renderTerrainFeature } from "./terrainRenderer";
+import { renderTerrainFeature, renderSvgAsset } from "./terrainRenderer";
 import { getIslandConfig } from "../data_generation/islandGenerator";
 import { pseudoRandom } from "../util/random";
+import { renderMobileEventStation } from "./mobileEventRenderer";
+
+import treasureChestSvg from "../../assets/environment/island/chest-treasure-svgrepo-com.svg";
+import hookSvg from "../../assets/environment/island/hook-svgrepo-com.svg";
+import treasureMapSvg from "../../assets/environment/island/treasure-map-svgrepo-com.svg";
+import deadPirateSvg from "../../assets/environment/island/dead-pirate-svgrepo-com.svg";
+import jollyRogerSvg from "../../assets/environment/island/jolly-roger-piracy-svgrepo-com.svg";
+import parrotSvg from "../../assets/environment/island/parrot-svgrepo-com.svg";
+import rumSvg from "../../assets/environment/island/rum-svgrepo-com.svg";
+
+// One unique atmospheric asset per island index — zero repetition across the map
+const ISLAND_VIGNETTES = [
+    { svg: parrotSvg, size: 24, label: "parrot" },
+    { svg: treasureMapSvg, size: 26, label: "map" },
+    { svg: rumSvg, size: 22, label: "rum" },
+    { svg: jollyRogerSvg, size: 28, label: "flag" },
+    { svg: hookSvg, size: 22, label: "hook" },
+    { svg: deadPirateSvg, size: 28, label: "skeleton" },
+    { svg: treasureChestSvg, size: 34, label: "chest" },
+];
 
 export function renderArchipelagoIsland(
     island: Island,
     isCurrentDay: boolean,
     activeEventId: string | null,
     isLast: boolean,
+    mobile: boolean = false,
 ): string {
     const { dayData, index, center, radiusX, radiusY, eventPoints } = island;
-    const seed = (index + 1) * 42; // Defines island shape
+    const seed = (index + 1) * 42;
 
     const config = getIslandConfig(dayData, isLast);
 
@@ -18,15 +39,36 @@ export function renderArchipelagoIsland(
     const sandCoast = generateCoastline(center, radiusX, radiusY, seed, 16);
     const land = generateCoastline(center, radiusX, radiusY, seed, 0);
 
+    // Pick exactly ONE unique thematic asset for this island
+    const vignette = ISLAND_VIGNETTES[index % ISLAND_VIGNETTES.length];
+
+    // Place it on the side with fewer cards (alternating by island parity)
+    // Cards alternate: even events go right, odd events go left.
+    // Placing the vignette in the upper-left or upper-right corner keeps cards clear.
+    const sideSign = index % 2 === 0 ? -1 : 1;
+    const vignettePos: Point = {
+        x: center.x + sideSign * (radiusX * 0.48),
+        y: center.y - radiusY * 0.42,
+    };
+
     return `
     <g class="island-group ${isCurrentDay ? "active-today" : ""}" data-day="${dayData.day}">
-      <!-- Coastline and Island -->
-      <path d="${reefRing}" fill="none" stroke="#6d4c32" stroke-width="1.6" stroke-dasharray="4,4" opacity="0.45" />
-      <path d="${sandCoast}" fill="${config.beachColor}" stroke="#5d4037" stroke-width="2" opacity="0.85" />
+      <!-- Coastlines & Land -->
+      <path d="${reefRing}" fill="none" stroke="#6d4c32" stroke-width="1.6" stroke-dasharray="4,4" opacity="0.35" />
+      <path d="${sandCoast}" fill="${config.beachColor}" stroke="#5d4037" stroke-width="1.8" opacity="0.8" />
       <path d="${land}"
             fill="${config.landColor}"
             stroke="#3e2723"
-            stroke-width="${isCurrentDay ? "3.8" : "2.6"}" />
+            stroke-width="${isCurrentDay ? "3.6" : "2.4"}" />
+
+      <!-- Single Island Vignette (tucked into open corner, faded into parchment) -->
+      ${renderSvgAsset(
+          vignette.svg,
+          vignettePos,
+          vignette.size,
+          (seed % 20) - 10,
+          1,
+      )}
 
       <!-- Island Banner -->
       <g transform="translate(${center.x}, ${center.y - radiusY - 20})">
@@ -36,20 +78,23 @@ export function renderArchipelagoIsland(
         </text>
       </g>
 
-      <!-- Terrain Feature -->
-      <g transform="translate(${center.x + radiusX * 0.58}, ${center.y - radiusY * 0.38}) scale(1.15)">
+      <!-- Terrain Landmark (volcano / fortress / trees) -->
+      <g transform="translate(${center.x - sideSign * (radiusX * 0.45)}, ${center.y + radiusY * 0.38}) scale(1.0)">
         ${renderTerrainFeature({ x: 0, y: 0 }, config.terrain)}
       </g>
 
+      <!-- Inland Footpath -->
       <path class="map-bg" d="${island.inlandPath}" fill="none" stroke="#3a3335" stroke-width="3" stroke-dasharray="8, 12" stroke-linecap="round" />
 
-
-      <!-- Events alonge vertical axis -->
+      <!-- Event Stations -->
       ${dayData.events
           .map((event, eIdx) => {
               const pt = eventPoints[eIdx] || center;
               const isActive = isCurrentDay && event.id === activeEventId;
-              return renderEventStation(
+              const renderStation = mobile
+                  ? renderMobileEventStation
+                  : renderEventStation;
+              return renderStation(
                   event,
                   pt.x,
                   pt.y,
@@ -95,16 +140,22 @@ function generateCoastline(
     return d;
 }
 
-function renderEventStation(
+export interface EventCardDimensions {
+    boxW: number;
+    boxH: number;
+}
+
+export function getEventCardDimensions(
     event: MapEvent,
-    x: number,
-    y: number,
     isActive: boolean,
-    dayKey: string,
-    eventIndex: number,
-): string {
-    // Event station Card
-    const isRightSide = eventIndex % 2 === 0;
+    customWidth?: number,
+): EventCardDimensions {
+    if (customWidth !== undefined) {
+        return {
+            boxW: customWidth,
+            boxH: event.location ? 76 : 58,
+        };
+    }
 
     const titleLen = event.title ? event.title.length : 0;
     const locLen = event.location ? event.location.length + 3 : 0;
@@ -113,9 +164,76 @@ function renderEventStation(
     const maxChars = Math.max(titleLen, locLen, timeLen, 14);
     const paddingX = isActive ? 50 : 32;
     const boxW = Math.max(210, Math.round(maxChars * 9.8) + paddingX);
+    const boxH = event.location ? 76 : 58;
 
+    return { boxW, boxH };
+}
+
+export function renderEventStationCard(
+    event: MapEvent,
+    isActive: boolean,
+    offsetX: number = 0,
+    offsetY: number = 0,
+    customWidth?: number,
+    dayKey?: string,
+): string {
+    const { boxW, boxH } = getEventCardDimensions(event, isActive, customWidth);
     const hasLocation = Boolean(event.location);
-    const boxH = hasLocation ? 76 : 58;
+
+    return `
+     <g class="event-station-card"
+        transform="translate(${offsetX}, ${offsetY})"
+        data-event-id="${event.id}"
+        ${dayKey ? `data-day="${dayKey}"` : ""}
+        style="cursor: pointer;">
+       <rect width="${boxW}" height="${boxH}" rx="8"
+             fill="${isActive ? "#fffdf5" : "#fdfaf2"}"
+             stroke="${isActive ? "#a71d1d" : "#6d4c32"}"
+             stroke-width="${isActive ? "3.2" : "2"}"
+             filter="drop-shadow(2px 5px ${isActive ? "14px rgba(167, 29, 29, 0.55)" : "6px rgba(0,0,0,0.25)"})" />
+
+       ${
+           isActive
+               ? `
+         <g transform="translate(${boxW - 24},${boxH / 2 + 12}) scale(1.4)">
+           <text x="1" y="1" font-size="30" font-weight="900" fill="#e8d8ba" text-anchor="middle" opacity="0.9">✕</text>
+           <text x="0" y="0" font-size="30" font-weight="900" fill="#a71d1d" text-anchor="middle">✕</text>
+         </g>
+       `
+               : ""
+       }
+
+       <text x="14" y="20" font-size="12.5" font-weight="bold" fill="${isActive ? "#a71d1d" : "#6d4c41"}">
+         ${event.time || "Ganztägig"}
+       </text>
+
+       <text x="14" y="42" font-size="15" font-weight="900" fill="${isActive ? "#8b1e0f" : "#1a0f07"}">
+         ${event.title}
+       </text>
+
+       ${
+           hasLocation
+               ? `
+         <text x="14" y="62" font-size="12.5" font-weight="bold" fill="#5d4037">
+           📍 ${event.location}
+         </text>
+       `
+               : ""
+       }
+     </g>
+   `;
+}
+
+export function renderEventStation(
+    event: MapEvent,
+    x: number,
+    y: number,
+    isActive: boolean,
+    dayKey: string,
+    eventIndex: number,
+): string {
+    const isRightSide = eventIndex % 2 === 0;
+    const { boxW, boxH } = getEventCardDimensions(event, isActive);
 
     const boxX = isRightSide ? 22 : -(boxW + 22);
     const boxY = -(boxH / 2);
@@ -126,53 +244,13 @@ function renderEventStation(
        data-event-id="${event.id}"
        data-day-key="${dayKey}"
        data-day="${dayKey}">
+
       <g class="event-node-inner">
-        <!-- Point -->
         <circle cx="0" cy="0" r="${isActive ? "11" : "8"}"
                 fill="${isActive ? "#a71d1d" : "#4e342e"}"
                 stroke="#f4ebd9" stroke-width="${isActive ? "3.5" : "2.2"}" />
 
-        <!-- Enlarged Note -->
-        <g transform="translate(${boxX}, ${boxY})">
-          <rect width="${boxW}" height="${boxH}" rx="8"
-                fill="${isActive ? "#fffdf5" : "#fdfaf2"}"
-                stroke="${isActive ? "#a71d1d" : "#6d4c32"}"
-                stroke-width="${isActive ? "3.2" : "2"}"
-                filter="drop-shadow(2px 5px ${isActive ? "14px rgba(167, 29, 29, 0.55)" : "6px rgba(0,0,0,0.25)"})" />
-
-          <!-- Mark currently active event -->
-          ${
-              isActive
-                  ? `
-            <g transform="translate(${boxW - 24}, ${boxH / 2 + 12}) scale(1.4)">
-              <text x="1" y="1" font-size="30" font-weight="900" fill="#e8d8ba" text-anchor="middle" opacity="0.9">✕</text>
-              <text x="0" y="0" font-size="30" font-weight="900" fill="#a71d1d" text-anchor="middle">✕</text>
-            </g>
-          `
-                  : ""
-          }
-
-          <!-- 1. Row: Time -->
-          <text x="14" y="20" font-size="12.5" font-weight="bold" fill="${isActive ? "#a71d1d" : "#6d4c41"}">
-            ${event.time || "Ganztägig"}
-          </text>
-
-          <!-- 2. Row: Title -->
-          <text x="14" y="42" font-size="15" font-weight="900" fill="${isActive ? "#8b1e0f" : "#1a0f07"}">
-            ${event.title}
-          </text>
-
-          <!-- 3. Row: Location -->
-          ${
-              hasLocation
-                  ? `
-            <text x="14" y="62" font-size="12.5" font-weight="bold" fill="#5d4037">
-              📍 ${event.location}
-            </text>
-          `
-                  : ""
-          }
-        </g>
+        ${renderEventStationCard(event, isActive, boxX, boxY)}
       </g>
     </g>
   `;

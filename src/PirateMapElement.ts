@@ -1,6 +1,10 @@
 import { layoutArchipelago } from "./engine/layout/archipelagoLayout";
+import { layoutMobileArchipelago } from "./engine/layout/mobileLayout";
 import { generateSeamlessMasterRoute } from "./engine/rendering/seamlessPath";
 import { renderArchipelagoIsland } from "./engine/rendering/islandRenderer";
+import { renderMobilePanels } from "./engine/rendering/mobilePanelsRenderer";
+import { mobilePanelStyles } from "./engine/rendering/mobilePanelStyles";
+import mapStyles from "./styles/style.css?inline";
 
 import { renderRhumbLines } from "./engine/rendering/pirateArtRenderer";
 import {
@@ -11,13 +15,25 @@ import {
     renderShip,
 } from "./engine/rendering/terrainRenderer";
 import { getCurrentWeekDay, getActiveEventId } from "./engine/util/timeUtils";
-import type { DayData, Point, MapOrientation } from "./types";
-import { renderEventModal } from "./engine/rendering/modalRenderer";
+import type { DayData, MapEvent, Point, MapOrientation } from "./types";
+import {
+    renderEventModal,
+    renderIslandModal,
+} from "./engine/rendering/modalRenderer";
+
+const MOBILE_BREAKPOINT = 800;
+
+/** "panels" = mobile: one snap panel per island (scrolls horizontally) */
+type RenderMode = MapOrientation | "panels";
 
 export class PirateMapElement extends HTMLElement {
     private shadow: ShadowRoot;
     private cachedData: DayData[] = [];
     private resizeObserver: ResizeObserver | null = null;
+
+    private renderedMode: RenderMode | null = null;
+    private currentDayKey = "";
+    private activeEventId: string | null = null;
 
     constructor() {
         super();
@@ -37,21 +53,25 @@ export class PirateMapElement extends HTMLElement {
 
     disconnectedCallback() {
         this.resizeObserver?.disconnect();
+        this.resizeObserver = null;
     }
 
     attributeChangedCallback(name: string, oldValue: string, newValue: string) {
         if (oldValue === newValue) return;
-        if (name === "src") this.loadData(newValue);
+        if (name === "src" && newValue) this.loadData(newValue);
         if (name === "orientation" && this.cachedData.length > 0) {
             this.updateMap(this.cachedData);
         }
     }
 
     private setupResizeObserver() {
+        this.resizeObserver?.disconnect();
         this.resizeObserver = new ResizeObserver(() => {
+            // Only re-render when the mode flips; re-rendering on every width
+            // change would reset the scroll position.
             if (
                 this.cachedData.length > 0 &&
-                !this.getAttribute("orientation")
+                this.detectMode() !== this.renderedMode
             ) {
                 this.updateMap(this.cachedData);
             }
@@ -59,13 +79,18 @@ export class PirateMapElement extends HTMLElement {
         this.resizeObserver.observe(this);
     }
 
-    private detectOrientation(): MapOrientation {
+    /** orientation="horizontal" | "vertical" | "panels" forces a mode; otherwise by width. */
+    private detectMode(): RenderMode {
         const explicit = this.getAttribute("orientation");
-        if (explicit === "horizontal" || explicit === "vertical") {
+        if (
+            explicit === "horizontal" ||
+            explicit === "vertical" ||
+            explicit === "panels"
+        ) {
             return explicit;
         }
         const width = this.getBoundingClientRect().width || window.innerWidth;
-        return width < 800 ? "vertical" : "horizontal";
+        return width < MOBILE_BREAKPOINT ? "panels" : "horizontal";
     }
 
     async loadData(url: string) {
@@ -80,198 +105,82 @@ export class PirateMapElement extends HTMLElement {
 
     private render() {
         this.shadow.innerHTML = `
-      <style>
-      :host {
-        display: block;
-        width: 100%;
-        max-width: 100%;
-        margin: 0 auto;
-        user-select: none;
-        font-family: 'Cinzel Decorative', 'Georgia', serif;
-        position: relative;
-      }
-
-      .parchment-frame {
-        position: relative;
-        width: 100%;
-        background: #d8c29d;
-        border: 10px solid #2b1810;
-        border-radius: 12px;
-        box-shadow: inset 0 0 70px rgba(43, 24, 16, 0.5), 0 15px 40px rgba(0,0,0,0.55);
-        overflow: hidden;
-      }
-
-      svg {
-        display: block;
-        width: 100%;
-        height: auto;
-      }
-
-      /* Background ignores mouse interaction */
-      .map-bg, .map-deko, .rhumb-line {
-        pointer-events: none;
-      }
-
-      /* Hover-Effekte auf Inseln */
-      .island-group {
-        cursor: pointer;
-        transition: filter 0.25s ease;
-      }
-
-      .island-group:hover {
-        filter: drop-shadow(0 0 14px rgba(43, 24, 16, 0.45));
-      }
-
-      /* Hover-Effekte auf Event-Stationen */
-      .event-node {
-        cursor: pointer;
-      }
-
-      .event-node-inner {
-        transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-      }
-
-      .event-node:hover .event-node-inner {
-        transform: scale(1.12);
-      }
-
-      .event-node:hover rect {
-        stroke: #8b261b;
-        stroke-width: 2.2px;
-      }
-
-      /* Animationen */
-      .docked-flagship-bob {
-        transform-origin: 14px 0px;
-        animation: shipBobbing 3.5s ease-in-out infinite alternate;
-      }
-
-      @keyframes shipBobbing {
-        0% { transform: translateY(0px) rotate(-3deg); }
-        100% { transform: translateY(-6px) rotate(3deg); }
-      }
-
-      .is-current-active .event-node-inner {
-        animation: currentPulse 2.2s ease-in-out infinite alternate;
-      }
-
-      @keyframes currentPulse {
-        0% { transform: scale(1); }
-        100% { transform: scale(1.08); }
-      }
-
-      /* Pergament-Detail Modal */
-      .parchment-modal-backdrop {
-        position: absolute;
-        inset: 0;
-        background: rgba(26, 15, 10, 0.65);
-        backdrop-filter: blur(3px);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 1.5rem;
-        z-index: 100;
-        animation: fadeIn 0.2s ease;
-      }
-
-      .parchment-modal-scroll {
-        position: relative;
-        background: #fdf5e2;
-        border: 4px solid #4a2e18;
-        border-radius: 8px;
-        box-shadow: 0 15px 40px rgba(0,0,0,0.6), inset 0 0 50px rgba(139, 90, 43, 0.25);
-        max-width: 480px;
-        width: 100%;
-        padding: 2rem 2.2rem;
-        color: #2b1704;
-        font-family: 'Georgia', serif;
-        transform: scale(0.95);
-        animation: popIn 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
-      }
-
-      .modal-close {
-        position: absolute;
-        top: 10px;
-        right: 14px;
-        background: none;
-        border: none;
-        font-size: 28px;
-        color: #8b261b;
-        cursor: pointer;
-        line-height: 1;
-      }
-
-      .modal-wax-seal {
-        font-size: 32px;
-        text-align: center;
-        margin-bottom: 0.25rem;
-      }
-
-      .modal-tag {
-        text-align: center;
-        font-size: 11px;
-        font-weight: bold;
-        letter-spacing: 2px;
-        color: #8b261b;
-        font-family: 'Cinzel Decorative', Georgia, serif;
-      }
-
-      .modal-title {
-        margin: 0.5rem 0 1rem 0;
-        text-align: center;
-        font-size: 20px;
-        color: #1f1208;
-        font-family: 'Cinzel Decorative', Georgia, serif;
-      }
-
-      .modal-meta {
-        background: rgba(139, 90, 43, 0.08);
-        border-radius: 4px;
-        padding: 0.6rem 0.8rem;
-        margin-bottom: 1rem;
-        font-size: 13px;
-      }
-
-      .modal-meta-item {
-        margin-bottom: 4px;
-      }
-
-      .modal-divider {
-        text-align: center;
-        color: #8b5a2b;
-        margin: 0.8rem 0;
-        font-size: 14px;
-      }
-
-      .modal-desc {
-        font-size: 14px;
-        line-height: 1.6;
-        color: #3e2723;
-        margin: 0;
-      }
-
-      @keyframes fadeIn {
-        from { opacity: 0; }
-        to { opacity: 1; }
-      }
-
-      @keyframes popIn {
-        to { transform: scale(1); }
-      }
-      </style>
-      <div class="parchment-frame">
-        <svg preserveAspectRatio="xMidYMid meet" id="map-svg"></svg>
-      </div>
+      <style>${mapStyles}
+${mobilePanelStyles}</style>
+      <div class="parchment-frame"></div>
     `;
+        this.renderedMode = null;
+        this.bindInteractions(); // once per frame
     }
 
-    private updateMap(days: DayData[]) {
-        const container = this.shadow.querySelector(".parchment-frame");
-        const svg = this.shadow.querySelector("#map-svg");
-        if (!svg || !container) return;
+    // ------------------------------------------------------------------
+    // Rendering
+    // ------------------------------------------------------------------
 
-        const currentDayKey = getCurrentWeekDay();
-        const orientation = this.detectOrientation();
+    private updateMap(days: DayData[]) {
+        const frame =
+            this.shadow.querySelector<HTMLElement>(".parchment-frame");
+        if (!frame) return;
+
+        const mode = this.detectMode();
+        this.currentDayKey = getCurrentWeekDay();
+
+        if (mode === "panels") this.updatePanels(frame, days);
+        else this.updateCanvasMap(frame, days, mode);
+
+        this.renderedMode = mode;
+    }
+
+    /** Mobile: one snap panel per island. Old islands, old route, narrower cards. */
+    private updatePanels(frame: HTMLElement, days: DayData[]) {
+        const layout = layoutMobileArchipelago(days);
+        // sets island.inlandPath, so it must run before rendering
+        const masterRouteD = generateSeamlessMasterRoute(layout.islands);
+
+        const today =
+            layout.islands.find(
+                (isl) => isl.dayData.day === this.currentDayKey,
+            ) ?? layout.islands[0];
+        this.activeEventId = getActiveEventId(today.dayData);
+
+        frame.classList.add("is-panels");
+        frame.innerHTML = `<div class="island-scroller">${renderMobilePanels(
+            layout,
+            masterRouteD,
+            this.currentDayKey,
+            this.activeEventId,
+        )}</div>`;
+
+        const scroller = frame.querySelector<HTMLElement>(".island-scroller");
+        if (!scroller) return;
+
+        const scrollToToday = () => {
+            const panel = scroller.querySelector<HTMLElement>(
+                `.island-panel[data-day="${today.dayData.day}"]`,
+            );
+            if (!panel) return;
+            scroller.scrollLeft =
+                panel.offsetLeft -
+                (scroller.clientWidth - panel.offsetWidth) / 2;
+        };
+        scrollToToday();
+        requestAnimationFrame(scrollToToday); // layout may not be final yet
+    }
+
+    /** Desktop: the whole map on one canvas (unchanged). */
+    private updateCanvasMap(
+        frame: HTMLElement,
+        days: DayData[],
+        orientation: MapOrientation,
+    ) {
+        if (!frame.querySelector("#map-svg")) {
+            frame.classList.remove("is-panels");
+            frame.innerHTML = `<svg preserveAspectRatio="xMidYMid meet" id="map-svg"></svg>`;
+        }
+        const svg = frame.querySelector("#map-svg");
+        if (!svg) return;
+
+        const currentDayKey = this.currentDayKey;
         const { islands, totalWidth, totalHeight } = layoutArchipelago(
             days,
             orientation,
@@ -284,6 +193,7 @@ export class PirateMapElement extends HTMLElement {
             islands.find((isl) => isl.dayData.day === currentDayKey) ||
             islands[0];
         const activeEventId = getActiveEventId(currentIsland.dayData);
+        this.activeEventId = activeEventId;
 
         const wavePoints: Point[] =
             orientation === "horizontal"
@@ -300,6 +210,21 @@ export class PirateMapElement extends HTMLElement {
                       { x: 100, y: totalHeight * 0.5 },
                       { x: 900, y: totalHeight - 120 },
                   ];
+
+        const activeIdx = activeEventId
+            ? currentIsland.dayData.events.findIndex(
+                  (e) => e.id === activeEventId,
+              )
+            : -1;
+        const shipPos: Point =
+            currentIsland.eventPoints[activeIdx] ?? currentIsland.entryPoint;
+
+        // hard-coded offset is negative on narrow canvases; only draw when inside the map
+        const decoShipX = totalWidth - 1900;
+        const decoShip =
+            decoShipX > 0
+                ? `<g class="map-deko">${renderShip({ x: decoShipX, y: totalHeight - 180 })}</g>`
+                : "";
 
         svg.innerHTML = `
         <defs>
@@ -325,12 +250,10 @@ export class PirateMapElement extends HTMLElement {
         <g class="map-deko">${renderCompassRose({ x: totalWidth - 90, y: 85 })}</g>
         <g class="map-deko">${renderSeaWaves(wavePoints)}</g>
         <g class="map-deko">${renderSeaMonster({ x: totalWidth - 140, y: totalHeight - 140 })}</g>
-        <g class="map-deko">${renderShip({ x: totalWidth - 1900, y: totalHeight - 180 })}</g>
-
+        ${decoShip}
 
         <!-- Sea Path -->
         <path class="map-bg" d="${masterRouteD}" fill="none" stroke="#a71d1d" stroke-width="4.5" stroke-dasharray="12, 9" stroke-linecap="round" />
-
 
         <!-- Interactive Islands and Events -->
         ${islands
@@ -345,34 +268,116 @@ export class PirateMapElement extends HTMLElement {
             })
             .join("")}
 
-        <!-- Flaggship -->
-        ${renderDockedShip(currentIsland.entryPoint)}
+        <!-- Flagship -->
+        ${renderDockedShip(shipPos)}
       `;
-
-        this.attachInteractions(days);
     }
 
-    private attachInteractions(days: DayData[]) {
+    // ------------------------------------------------------------------
+    // Interactions
+    // ------------------------------------------------------------------
+
+    /** Bound exactly once per frame; reads this.cachedData at click time. */
+    private bindInteractions() {
+        const frame = this.shadow.querySelector(".parchment-frame");
+        if (!frame) return;
+
+        frame.addEventListener("click", (e: Event) => {
+            const target = e.target as HTMLElement;
+            const days = this.cachedData;
+
+            const node = target.closest<HTMLElement>(".event-node");
+            if (node) {
+                e.stopPropagation();
+                const { event, day } = this.resolveEventData(node, days);
+                if (event && day) this.openEventModal(event, day.label);
+                return;
+            }
+
+            const island = target.closest<HTMLElement>(".island-group");
+            if (island) {
+                e.stopPropagation();
+                const day = days.find(
+                    (d) => d.day === island.getAttribute("data-day"),
+                );
+                if (day?.events) {
+                    this.openIslandModal(
+                        day,
+                        day.label,
+                        this.currentDayKey,
+                        this.activeEventId,
+                    );
+                }
+            }
+        });
+    }
+
+    private resolveEventData(el: HTMLElement, days: DayData[]) {
+        const eventId = el.getAttribute("data-event-id");
+        const dayKey = el.getAttribute("data-day");
+
+        const day = days.find((d) => d.day === dayKey);
+        const event = day?.events.find((ev) => ev.id === eventId);
+
+        return { event, day };
+    }
+
+    // ------------------------------------------------------------------
+    // Modals
+    // ------------------------------------------------------------------
+
+    private openIslandModal(
+        dayData: DayData,
+        dayLabel: string,
+        currentDayKey: string,
+        activeEventId: string | null,
+    ) {
         const container = this.shadow.querySelector(".parchment-frame");
         if (!container) return;
 
-        this.shadow.querySelectorAll(".event-node").forEach((node) => {
-            node.addEventListener("click", (e) => {
+        this.shadow.querySelector("#modal-backdrop")?.remove();
+
+        container.insertAdjacentHTML(
+            "beforeend",
+            renderIslandModal(dayData, dayLabel, currentDayKey, activeEventId),
+        );
+
+        const backdrop = this.shadow.querySelector("#modal-backdrop");
+        const closeBtn = this.shadow.querySelector("#modal-close-btn");
+        const closeModal = () => backdrop?.remove();
+
+        closeBtn?.addEventListener("click", closeModal);
+        backdrop?.addEventListener("click", (e) => {
+            if (e.target === backdrop) closeModal();
+        });
+
+        const eventCards = backdrop?.querySelectorAll<SVGElement>(
+            ".event-station-card",
+        );
+        eventCards?.forEach((card) => {
+            card.addEventListener("click", (e) => {
                 e.stopPropagation();
-                const eventId = node.getAttribute("data-event-id");
-                const dayKey = node.getAttribute("data-day");
+                const eventId = card.getAttribute("data-event-id");
+                const event = dayData.events.find((ev) => ev.id === eventId);
+                if (!event) return;
 
-                const day = days.find((d) => d.day === dayKey);
-                const event = day?.events.find((ev) => ev.id === eventId);
-
-                if (event && day) {
-                    this.openModal(event, day.label);
-                }
+                this.openEventModal(event, dayLabel, () => {
+                    this.openIslandModal(
+                        dayData,
+                        dayLabel,
+                        currentDayKey,
+                        activeEventId,
+                    );
+                });
             });
         });
     }
 
-    private openModal(event: any, dayLabel: string) {
+    private openEventModal(
+        event: MapEvent,
+        dayLabel: string,
+        onBack?: () => void,
+    ) {
         const container = this.shadow.querySelector(".parchment-frame");
         if (!container) return;
 
@@ -386,11 +391,14 @@ export class PirateMapElement extends HTMLElement {
         const backdrop = this.shadow.querySelector("#modal-backdrop");
         const closeBtn = this.shadow.querySelector("#modal-close-btn");
 
-        const closeModal = () => backdrop?.remove();
+        const handleClose = () => {
+            backdrop?.remove();
+            if (onBack) onBack();
+        };
 
-        closeBtn?.addEventListener("click", closeModal);
+        closeBtn?.addEventListener("click", handleClose);
         backdrop?.addEventListener("click", (e) => {
-            if (e.target === backdrop) closeModal();
+            if (e.target === backdrop) handleClose();
         });
     }
 }
